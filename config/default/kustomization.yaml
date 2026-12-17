@@ -53,6 +53,21 @@ resources:
 #  target:
 #    kind: Deployment
 
+# Sync the prefixed ServiceAccount name into the token Secret annotation
+# so the token controller can find the SA and populate the token.
+replacements:
+- source:
+    kind: ServiceAccount
+    version: v1
+    name: prometheus-reader
+    fieldPath: metadata.name
+  targets:
+  - select:
+      kind: Secret
+      name: prometheus-reader-token
+    fieldPaths:
+    - metadata.annotations.[kubernetes.io/service-account.name]
+
 # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER' prefix.
 # Uncomment the following replacements to add the cert-manager CA injection annotations
 #replacements:

@@ -87,7 +87,6 @@ type policyResult struct {
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=quota.openshift.io,resources=clusterresourcequotas,verbs=get;list;watch
@@ -129,13 +128,10 @@ func (r *Runner) runTick(ctx context.Context) {
 	}
 
 	// Config load from ConfigMap.
-	cfg, err, shouldAbort := utils.LoadConfig(ctx, r.Client, r.operatorNamespace)
+	cfg, err := utils.LoadConfig(ctx, r.Client, r.operatorNamespace)
 	if err != nil {
-		if shouldAbort {
-			logger.Error(err, "Failed to load configuration, aborting tick")
-			return
-		}
-		logger.Info(err.Error())
+		logger.Error(err, "Failed to load configuration, aborting tick")
+		return
 	}
 	logger.Info("Configuration loaded")
 
@@ -185,8 +181,7 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 	if provider == nil {
 		return nil,
 			buildCapacityUnknownResults(policies,
-				string(metrics.ReasonMetricsServerNotReachable),
-				"metrics provider is not available"),
+				string(metrics.ReasonMetricsServerNotReachable)),
 			ownershipResults,
 			fmt.Errorf("metrics provider is not available")
 	}
@@ -195,8 +190,7 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 	if err != nil {
 		return nil,
 			buildCapacityUnknownResults(policies,
-				string(metrics.ReasonMetricsServerNotReachable),
-				err.Error()),
+				string(metrics.ReasonMetricsServerNotReachable)),
 			ownershipResults,
 			fmt.Errorf("failed to fetch metrics: %w", err)
 	}
@@ -212,7 +206,7 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 		pr := &policyResult{}
 
 		if policy.Spec.Suspend {
-			pr.phase = PhaseSuspended
+			pr.phase = autoresizev1alpha1.PhaseSuspended
 			policyResults[policy.Name] = pr
 			continue
 		}
@@ -227,10 +221,9 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 		if stats, exists := metricsResult.ProvisionerStats[policy.Spec.Provisioner]; exists {
 			if stats == nil {
 				if ge := findGroupError(metricsResult.GroupErrors, policy.Spec.Provisioner); ge != nil {
-					pr.conditions = append(pr.conditions, newCapacityUnknownCondition(
-						string(ge.Reason), ge.Err.Error()))
+					pr.conditions = append(pr.conditions, newCapacityUnknownCondition(string(ge.Reason)))
 				}
-				pr.phase = PhaseError
+				pr.phase = autoresizev1alpha1.PhaseError
 				policyResults[policy.Name] = pr
 				continue
 			}
@@ -238,10 +231,9 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 		} else {
 			if metricsResult.DefaultStats == nil {
 				if ge := findGroupError(metricsResult.GroupErrors, metrics.DefaultGroup); ge != nil {
-					pr.conditions = append(pr.conditions, newCapacityUnknownCondition(
-						string(ge.Reason), ge.Err.Error()))
+					pr.conditions = append(pr.conditions, newCapacityUnknownCondition(string(ge.Reason)))
 				}
-				pr.phase = PhaseError
+				pr.phase = autoresizev1alpha1.PhaseError
 				policyResults[policy.Name] = pr
 				continue
 			}
@@ -252,7 +244,7 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 		nsSelector, err := compileTargetSelector(policy.Spec.Selectors.Namespace)
 		if err != nil {
 			pr.conditions = append(pr.conditions, newInvalidSelectorCondition("namespace", err))
-			pr.phase = PhaseError
+			pr.phase = autoresizev1alpha1.PhaseError
 			policyResults[policy.Name] = pr
 			continue
 		}
@@ -260,7 +252,7 @@ func (r *Runner) fetchMetricsAndResolveOwnership(
 		pvcSelector, err := compileTargetSelector(policy.Spec.Selectors.PersistentVolumeClaim)
 		if err != nil {
 			pr.conditions = append(pr.conditions, newInvalidSelectorCondition("persistentVolumeClaim", err))
-			pr.phase = PhaseError
+			pr.phase = autoresizev1alpha1.PhaseError
 			policyResults[policy.Name] = pr
 			continue
 		}
@@ -471,7 +463,7 @@ func (r *Runner) processPVC(
 	// Using less than or equal to check to incorporate over-provisioning by the driver(s).
 	// Storage might not able to create volume of the requested size,
 	// it can round-up and create a volume of size greater than the requested size.
-	if pvc.Annotations != nil && pvc.Annotations[AnnotationResizePending] == "true" {
+	if pvc.Annotations != nil && pvc.Annotations[autoresizev1alpha1.AnnotationResizePending] == "true" {
 		if specStorage.Cmp(statusStorage) <= 0 {
 			logger.Info("Resize completed",
 				"finalSize", statusStorage.String())
@@ -480,9 +472,9 @@ func (r *Runner) processPVC(
 
 			patch := client.MergeFrom(pvc.DeepCopy())
 			annotations := pvc.Annotations
-			delete(annotations, AnnotationResizePending)
-			if annotations[AnnotationOwningResizePolicy] != item.policyName {
-				annotations[AnnotationOwningResizePolicy] = item.policyName
+			delete(annotations, autoresizev1alpha1.AnnotationResizePending)
+			if annotations[autoresizev1alpha1.AnnotationOwningResizePolicy] != item.policyName {
+				annotations[autoresizev1alpha1.AnnotationOwningResizePolicy] = item.policyName
 			}
 			pvc.Annotations = annotations
 			if err := r.Patch(ctx, pvc, patch); err != nil {
@@ -509,12 +501,12 @@ func (r *Runner) processPVC(
 
 	if !exceedsThreshold(stats, item.thresholds) {
 		// No resize needed, just patch owning-resize-policy annotation (if needed).
-		if pvc.Annotations == nil || pvc.Annotations[AnnotationOwningResizePolicy] != item.policyName {
+		if pvc.Annotations == nil || pvc.Annotations[autoresizev1alpha1.AnnotationOwningResizePolicy] != item.policyName {
 			patch := client.MergeFrom(pvc.DeepCopy())
 			if pvc.Annotations == nil {
 				pvc.Annotations = make(map[string]string)
 			}
-			pvc.Annotations[AnnotationOwningResizePolicy] = item.policyName
+			pvc.Annotations[autoresizev1alpha1.AnnotationOwningResizePolicy] = item.policyName
 			if err := r.Patch(ctx, pvc, patch); err != nil {
 				logger.Error(err, "Failed to patch owning-resize-policy annotation")
 			}
@@ -525,7 +517,7 @@ func (r *Runner) processPVC(
 	// This is to prevent false/extra resize(s) if metrics hasn't updated yet (delays in metrics collection),
 	// but PVC capacity is already updated (controller has already resized the PVC).
 	if pvc.Annotations != nil {
-		lastCapStr := pvc.Annotations[AnnotationLastExpansionCapBytes]
+		lastCapStr := pvc.Annotations[autoresizev1alpha1.AnnotationLastExpansionCapBytes]
 		currentCapStr := strconv.FormatFloat(stats.CapacityBytes, 'f', -1, 64)
 		if lastCapStr == currentCapStr {
 			logger.Info("Metrics unchanged since last resize, skipping")
@@ -592,9 +584,9 @@ func (r *Runner) processPVC(
 	if pvc.Annotations == nil {
 		pvc.Annotations = make(map[string]string)
 	}
-	pvc.Annotations[AnnotationOwningResizePolicy] = item.policyName
-	pvc.Annotations[AnnotationLastExpansionCapBytes] = strconv.FormatFloat(stats.CapacityBytes, 'f', -1, 64)
-	pvc.Annotations[AnnotationResizePending] = "true"
+	pvc.Annotations[autoresizev1alpha1.AnnotationOwningResizePolicy] = item.policyName
+	pvc.Annotations[autoresizev1alpha1.AnnotationLastExpansionCapBytes] = strconv.FormatFloat(stats.CapacityBytes, 'f', -1, 64)
+	pvc.Annotations[autoresizev1alpha1.AnnotationResizePending] = "true"
 
 	currentSizeQty := *resource.NewQuantity(currentSize, resource.BinarySI)
 	if err := r.Patch(ctx, pvc, patch); err != nil {

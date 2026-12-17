@@ -5,6 +5,8 @@ resources:
 # runtime. Be sure to update RoleBinding and ClusterRoleBinding
 # subjects if changing service account names.
 - service_account.yaml
+- clusterrole.yaml
+- clusterrole_binding.yaml
 - role.yaml
 - role_binding.yaml
 - leader_election_role.yaml
@@ -25,4 +27,8 @@ resources:
 - pvcautoresizepolicy_admin_role.yaml
 - pvcautoresizepolicy_editor_role.yaml
 - pvcautoresizepolicy_viewer_role.yaml
+# Prometheus reader ServiceAccount and token Secret.
+# The SA must be bound to a read-only Prometheus ClusterRole by the cluster admin.
+- prometheus_reader_service_account.yaml
+- prometheus_reader_token_secret.yaml
 

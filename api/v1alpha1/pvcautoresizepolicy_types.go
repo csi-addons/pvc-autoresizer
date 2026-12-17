@@ -22,6 +22,22 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const (
+	ConditionTypeCapacityUnknown = "CapacityUnknown"
+	ConditionTypeDuplicatePolicy = "DuplicatePolicy"
+	ConditionTypeResizeFailed    = "ResizeFailed"
+	ConditionTypeInvalidSelector = "InvalidSelector"
+
+	PhaseReady     = "Ready"
+	PhaseSuspended = "Suspended"
+	PhaseDuplicate = "Duplicate"
+	PhaseError     = "Error"
+
+	AnnotationOwningResizePolicy    = "autoresize.csiaddons.openshift.io/owning-resize-policy"
+	AnnotationLastExpansionCapBytes = "autoresize.csiaddons.openshift.io/last-expansion-capacity-bytes"
+	AnnotationResizePending         = "autoresize.csiaddons.openshift.io/resize-pending"
+)
+
 // PVCAutoResizePolicySpec defines the desired state of PVCAutoResizePolicy
 type PVCAutoResizePolicySpec struct {
 	// Suspend is a policy-wide pause/suspend.

@@ -24,7 +24,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +53,18 @@ func NewPrometheusProvider(cfg *utils.Config) (*PrometheusProvider, error) {
 		return nil, fmt.Errorf("prometheus URL is not configured")
 	}
 
-	transport, err := buildTransport(cfg.MetricsSource.PrometheusCABundlePath)
+	parsed, err := url.Parse(cfg.MetricsSource.PrometheusURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid prometheus URL %q: %w", cfg.MetricsSource.PrometheusURL, err)
+	}
+	if parsed.Scheme != "https" {
+		return nil, fmt.Errorf("prometheus URL must use https scheme, got %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return nil, fmt.Errorf("prometheus URL has no host")
+	}
+
+	transport, err := buildTransport(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build HTTP transport: %w", err)
 	}
@@ -77,24 +91,26 @@ func NewPrometheusProvider(cfg *utils.Config) (*PrometheusProvider, error) {
 	}, nil
 }
 
-func buildTransport(caBundlePath string) (*http.Transport, error) {
+func buildTransport(cfg *utils.Config) (*http.Transport, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableKeepAlives = true
 
-	if caBundlePath != "" {
-		caCert, err := os.ReadFile(caBundlePath)
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.MinVersion = utils.ValidTLSVersions[cfg.MetricsSource.PrometheusTLSMinVersion]
+
+	if cfg.MetricsSource.PrometheusCABundlePath != "" {
+		caCert, err := os.ReadFile(cfg.MetricsSource.PrometheusCABundlePath)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read CA bundle from %s: %w", caBundlePath, err)
+			return nil, fmt.Errorf("failed to read CA bundle from %s: %w", cfg.MetricsSource.PrometheusCABundlePath, err)
 		}
 
 		caCertPool := x509.NewCertPool()
 		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse CA certificates from %s", caBundlePath)
+			return nil, fmt.Errorf("failed to parse CA certificates from %s", cfg.MetricsSource.PrometheusCABundlePath)
 		}
 
-		if transport.TLSClientConfig == nil {
-			transport.TLSClientConfig = &tls.Config{}
-		}
 		transport.TLSClientConfig.RootCAs = caCertPool
 	}
 
@@ -107,14 +123,28 @@ type bearerTokenRoundTripper struct {
 	next      http.RoundTripper
 }
 
+const forbiddenTokenPrefix = "/var/run/secrets/kubernetes.io/serviceaccount"
+
 func newBearerTokenRoundTripper(tokenPath string, next http.RoundTripper) (*bearerTokenRoundTripper, error) {
-	if _, err := os.Stat(tokenPath); err != nil {
-		return nil, fmt.Errorf("bearer token file %s not accessible: %w", tokenPath, err)
+	cleaned := filepath.Clean(tokenPath)
+	if strings.HasPrefix(cleaned, forbiddenTokenPrefix) {
+		return nil, fmt.Errorf(
+			"bearer token path %q is under %s; use a dedicated read-only Prometheus token instead of the pod's ServiceAccount token",
+			tokenPath, forbiddenTokenPrefix,
+		)
 	}
-	return &bearerTokenRoundTripper{tokenPath: tokenPath, next: next}, nil
+
+	if _, err := os.Stat(cleaned); err != nil {
+		return nil, fmt.Errorf("bearer token file %s not accessible: %w", cleaned, err)
+	}
+	return &bearerTokenRoundTripper{tokenPath: cleaned, next: next}, nil
 }
 
 func (rt *bearerTokenRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, fmt.Errorf("refusing to send bearer token over insecure scheme %q", req.URL.Scheme)
+	}
+
 	// Token is re-read on every request so rotated tokens are picked up automatically.
 	token, err := os.ReadFile(rt.tokenPath)
 	if err != nil {
@@ -122,7 +152,7 @@ func (rt *bearerTokenRoundTripper) RoundTrip(req *http.Request) (*http.Response,
 	}
 
 	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+string(token))
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	return rt.next.RoundTrip(req)
 }
 
@@ -251,7 +281,10 @@ func (p *PrometheusProvider) fetchGroup(
 
 // queryMetric runs a single Prometheus instant query and extracts "NamespacedName" from result labels.
 func (p *PrometheusProvider) queryMetric(ctx context.Context, query string) (map[types.NamespacedName]float64, error) {
-	result, _, err := p.api.Query(ctx, query, time.Now())
+	queryCtx, cancel := context.WithTimeout(ctx, time.Duration(p.config.MetricsSource.PrometheusQueryTimeoutSeconds)*time.Second)
+	defer cancel()
+
+	result, _, err := p.api.Query(queryCtx, query, time.Now())
 	if err != nil {
 		return nil, err
 	}

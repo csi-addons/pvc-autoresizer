@@ -18,12 +18,15 @@ package utils
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/yaml"
 )
 
@@ -40,7 +43,22 @@ const (
 
 	// WorkerDefaultCount is the default number of concurrent workers that process PVCs.
 	WorkerDefaultCount = 10
+
+	// DefaultPrometheusQueryTimeoutSeconds is the default timeout in seconds for Prometheus queries.
+	DefaultPrometheusQueryTimeoutSeconds = 60
+	MinPrometheusQueryTimeoutSeconds     = 10
+	MaxPrometheusQueryTimeoutSeconds     = 300
 )
+
+const (
+	TLSVersion12 = "1.2"
+	TLSVersion13 = "1.3"
+)
+
+var ValidTLSVersions = map[string]uint16{
+	TLSVersion12: tls.VersionTLS12,
+	TLSVersion13: tls.VersionTLS13,
+}
 
 // Config represents the configuration for the PVC autoresizer.
 type Config struct {
@@ -69,6 +87,14 @@ type MetricsSourceConfig struct {
 	UseK8sMetricsAPI bool `json:"use-k8s-metrics-api"`
 
 	// Optional.
+	// PrometheusQueryTimeoutSeconds is the timeout in seconds for each Prometheus query.
+	PrometheusQueryTimeoutSeconds int `json:"prometheus-query-timeout-seconds"`
+
+	// Optional.
+	// PrometheusTLSMinVersion sets the minimum TLS version for Prometheus connections.
+	PrometheusTLSMinVersion string `json:"prometheus-tls-min-version"`
+
+	// Optional.
 	// Provisioners allows overriding default kubelet_volume_stats_* metrics
 	// with custom queries for specific provisioners.
 	Provisioners map[string]ProvisionerMetrics `json:"provisioners"`
@@ -87,17 +113,20 @@ func GetDefaultConfig() *Config {
 	return &Config{
 		WorkerCount: WorkerDefaultCount,
 		MetricsSource: MetricsSourceConfig{
-			PrometheusURL:             "",
-			PrometheusCABundlePath:    "",
-			PrometheusBearerTokenPath: "",
-			UseK8sMetricsAPI:          false,
-			Provisioners:              make(map[string]ProvisionerMetrics),
+			PrometheusURL:                 "",
+			PrometheusCABundlePath:        "",
+			PrometheusBearerTokenPath:     "",
+			UseK8sMetricsAPI:              false,
+			PrometheusQueryTimeoutSeconds: DefaultPrometheusQueryTimeoutSeconds,
+			PrometheusTLSMinVersion:       TLSVersion12,
+			Provisioners:                  make(map[string]ProvisionerMetrics),
 		},
 	}
 }
 
 // LoadConfig loads the configuration from the ConfigMap.
-func LoadConfig(ctx context.Context, c client.Client, namespace string) (*Config, error, bool) {
+func LoadConfig(ctx context.Context, c client.Client, namespace string) (*Config, error) {
+	logger := log.FromContext(ctx).WithName("config")
 	cm := &corev1.ConfigMap{}
 	err := c.Get(ctx, types.NamespacedName{
 		Name:      ConfigMapName,
@@ -106,40 +135,56 @@ func LoadConfig(ctx context.Context, c client.Client, namespace string) (*Config
 
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return GetDefaultConfig(),
-				fmt.Errorf("ConfigMap %s/%s not found, using default configuration", namespace, ConfigMapName),
-				false
+			logger.Info("ConfigMap not found, using default configuration",
+				"configMap", ConfigMapName, "namespace", namespace)
+			return GetDefaultConfig(), nil
 		}
 
-		return GetDefaultConfig(),
-			fmt.Errorf("failed to get ConfigMap %s/%s: %w", namespace, ConfigMapName, err),
-			true
+		return nil,
+			fmt.Errorf("failed to get ConfigMap %s/%s: %w", namespace, ConfigMapName, err)
 	}
 
 	configYAML, ok := cm.Data[configMapKey]
 	if !ok || configYAML == "" {
-		return GetDefaultConfig(),
-			fmt.Errorf("ConfigMap %s/%s data key %q not found or empty, using default configuration", namespace, ConfigMapName, configMapKey),
-			false
+		return nil,
+			fmt.Errorf("ConfigMap %s/%s data key %q not found or empty", namespace, ConfigMapName, configMapKey)
 	}
 
-	return parseConfig(configYAML, namespace)
+	return parseConfig(configYAML, namespace, logger)
 }
 
-// parseConfig parses the YAML configuration.
-func parseConfig(configYAML, namespace string) (*Config, error, bool) {
+// parseConfig parses the YAML configuration and falls back to defaults for invalid values.
+func parseConfig(configYAML, namespace string, logger logr.Logger) (*Config, error) {
 	cfg := GetDefaultConfig()
 	if err := yaml.Unmarshal([]byte(configYAML), cfg); err != nil {
-		return GetDefaultConfig(),
-			fmt.Errorf("failed to parse ConfigMap %s/%s YAML: %v, using default configuration", namespace, ConfigMapName, err),
-			false
+		return nil,
+			fmt.Errorf("failed to parse ConfigMap %s/%s YAML: %v", namespace, ConfigMapName, err)
 	}
 
 	if cfg.WorkerCount <= 0 {
+		logger.Info("Invalid worker-count, using default",
+			"configured", cfg.WorkerCount, "default", WorkerDefaultCount)
 		cfg.WorkerCount = WorkerDefaultCount
 	}
 
-	return cfg, nil, false
+	if cfg.MetricsSource.PrometheusTLSMinVersion == "" {
+		cfg.MetricsSource.PrometheusTLSMinVersion = TLSVersion12
+	} else if _, ok := ValidTLSVersions[cfg.MetricsSource.PrometheusTLSMinVersion]; !ok {
+		logger.Info("Invalid prometheus-tls-min-version, using default",
+			"configured", cfg.MetricsSource.PrometheusTLSMinVersion, "default", TLSVersion12)
+		cfg.MetricsSource.PrometheusTLSMinVersion = TLSVersion12
+	}
+
+	if cfg.MetricsSource.PrometheusQueryTimeoutSeconds < MinPrometheusQueryTimeoutSeconds ||
+		cfg.MetricsSource.PrometheusQueryTimeoutSeconds > MaxPrometheusQueryTimeoutSeconds {
+		logger.Info("Invalid prometheus-query-timeout-seconds, using default",
+			"configured", cfg.MetricsSource.PrometheusQueryTimeoutSeconds,
+			"min", MinPrometheusQueryTimeoutSeconds, "max", MaxPrometheusQueryTimeoutSeconds,
+			"default", DefaultPrometheusQueryTimeoutSeconds)
+		cfg.MetricsSource.PrometheusQueryTimeoutSeconds = DefaultPrometheusQueryTimeoutSeconds
+	}
+
+	return cfg, nil
 }
 
 // GetMetricsQueriesForProvisioner returns custom metrics for the provisioner, or nil if it uses defaults.

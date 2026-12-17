@@ -33,27 +33,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const (
-	ConditionTypeCapacityUnknown = "CapacityUnknown"
-	ConditionTypeDuplicatePolicy = "DuplicatePolicy"
-	ConditionTypeResizeFailed    = "ResizeFailed"
-	ConditionTypeInvalidSelector = "InvalidSelector"
-
-	PhaseReady     = "Ready"
-	PhaseSuspended = "Suspended"
-	PhaseDuplicate = "Duplicate"
-	PhaseError     = "Error"
-
-	AnnotationOwningResizePolicy    = "autoresize.csiaddons.openshift.io/owning-resize-policy"
-	AnnotationLastExpansionCapBytes = "autoresize.csiaddons.openshift.io/last-expansion-capacity-bytes"
-	AnnotationResizePending         = "autoresize.csiaddons.openshift.io/resize-pending"
-)
-
 var knownConditionTypes = []string{
-	ConditionTypeCapacityUnknown,
-	ConditionTypeResizeFailed,
-	ConditionTypeDuplicatePolicy,
-	ConditionTypeInvalidSelector,
+	autoresizev1alpha1.ConditionTypeCapacityUnknown,
+	autoresizev1alpha1.ConditionTypeResizeFailed,
+	autoresizev1alpha1.ConditionTypeDuplicatePolicy,
+	autoresizev1alpha1.ConditionTypeInvalidSelector,
 }
 
 // compiledSelector holds pre-compiled label selector and name regex for efficient matching.
@@ -79,33 +63,33 @@ func (cs *compiledSelector) matches(name string, lbls labels.Set) bool {
 // are completely unavailable.
 func buildCapacityUnknownResults(
 	policies []autoresizev1alpha1.PVCAutoResizePolicy,
-	reason, message string,
+	reason string,
 ) map[string]*policyResult {
 	results := make(map[string]*policyResult, len(policies))
 	for i := range policies {
 		results[policies[i].Name] = &policyResult{
 			phase: determinePolicyPhase(policies[i].Spec.Suspend, true, false),
 			conditions: []metav1.Condition{
-				newCapacityUnknownCondition(reason, message),
+				newCapacityUnknownCondition(reason),
 			},
 		}
 	}
 	return results
 }
 
-func newCapacityUnknownCondition(reason, message string) metav1.Condition {
+func newCapacityUnknownCondition(reason string) metav1.Condition {
 	return metav1.Condition{
-		Type:               ConditionTypeCapacityUnknown,
+		Type:               autoresizev1alpha1.ConditionTypeCapacityUnknown,
 		Status:             metav1.ConditionTrue,
 		Reason:             reason,
-		Message:            message,
+		Message:            "Failed to fetch volume capacity metrics",
 		LastTransitionTime: metav1.NewTime(time.Now()),
 	}
 }
 
 func newInvalidSelectorCondition(selectorType string, err error) metav1.Condition {
 	return metav1.Condition{
-		Type:               ConditionTypeInvalidSelector,
+		Type:               autoresizev1alpha1.ConditionTypeInvalidSelector,
 		Status:             metav1.ConditionTrue,
 		Reason:             "InvalidSelector",
 		Message:            fmt.Sprintf("%s selector is invalid: %v", selectorType, err),
@@ -115,7 +99,7 @@ func newInvalidSelectorCondition(selectorType string, err error) metav1.Conditio
 
 func newDuplicatePolicyCondition(duplicateCount, selectorMatchedCount int32) metav1.Condition {
 	return metav1.Condition{
-		Type:               ConditionTypeDuplicatePolicy,
+		Type:               autoresizev1alpha1.ConditionTypeDuplicatePolicy,
 		Status:             metav1.ConditionTrue,
 		Reason:             "OverlappingPVCs",
 		Message:            fmt.Sprintf("%d of %d selector-matched PVCs are already owned by another policy", duplicateCount, selectorMatchedCount),
@@ -126,15 +110,15 @@ func newDuplicatePolicyCondition(duplicateCount, selectorMatchedCount int32) met
 // determinePolicyPhase returns the policy phase.
 func determinePolicyPhase(suspended, hasError, hasDuplicates bool) string {
 	if suspended {
-		return PhaseSuspended
+		return autoresizev1alpha1.PhaseSuspended
 	}
 	if hasError {
-		return PhaseError
+		return autoresizev1alpha1.PhaseError
 	}
 	if hasDuplicates {
-		return PhaseDuplicate
+		return autoresizev1alpha1.PhaseDuplicate
 	}
-	return PhaseReady
+	return autoresizev1alpha1.PhaseReady
 }
 
 // sortPolicies sorts policies by ownership priority:
@@ -199,7 +183,7 @@ func findGroupError(groupErrors []metrics.GroupError, provisioner string) *metri
 
 func newResizeFailedCondition(errorCount, totalCount int32) metav1.Condition {
 	return metav1.Condition{
-		Type:               ConditionTypeResizeFailed,
+		Type:               autoresizev1alpha1.ConditionTypeResizeFailed,
 		Status:             metav1.ConditionTrue,
 		Reason:             "ResizeError",
 		Message:            fmt.Sprintf("%d of %d owned PVCs failed to resize", errorCount, totalCount),
