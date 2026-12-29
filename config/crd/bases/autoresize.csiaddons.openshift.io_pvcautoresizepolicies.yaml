@@ -293,11 +293,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              errorPVCsCount:
-                description: ErrorPVCsCount is the count of PVCs that encountered
-                  errors during resize.
-                format: int32
-                type: integer
               lastReconcileTime:
                 description: LastReconcileTime is the timestamp of the last completed
                   reconciliation pass.
@@ -306,11 +301,6 @@ spec:
               matchedPVCsCount:
                 description: MatchedPVCsCount is the count of PVCs matched and owned
                   by this policy.
-                format: int32
-                type: integer
-              maxCapacityReachedPVCsCount:
-                description: MaxCapacityReachedPVCsCount is the count of PVCs that
-                  have reached their maximum capacity limit.
                 format: int32
                 type: integer
               observedGeneration:

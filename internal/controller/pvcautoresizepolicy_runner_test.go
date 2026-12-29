@@ -779,8 +779,6 @@ var _ = Describe("updatePolicyStatuses", func() {
 
 		Expect(updatedPolicy.Status.Phase).To(Equal(autoresizev1alpha1.PhaseReady))
 		Expect(updatedPolicy.Status.MatchedPVCsCount).To(Equal(int32(5)))
-		Expect(updatedPolicy.Status.MaxCapacityReachedPVCsCount).To(Equal(int32(1)))
-		Expect(updatedPolicy.Status.ErrorPVCsCount).To(Equal(int32(2)))
 		Expect(updatedPolicy.Status.LastReconcileTime).NotTo(BeNil())
 		Expect(updatedPolicy.Status.ObservedGeneration).To(Equal(policy.Generation))
 		Expect(updatedPolicy.Status.Conditions).To(HaveLen(1))

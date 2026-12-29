@@ -647,13 +647,11 @@ func (r *Runner) updatePolicyStatuses(
 		// so in case of PVC-level errors (resize failed, etc),
 		// policy phase is still "Ready" (not "Error").
 		current.Status = autoresizev1alpha1.PVCAutoResizePolicyStatus{
-			Conditions:                  conditions,
-			MatchedPVCsCount:            pr.matchedPVCsCount,
-			MaxCapacityReachedPVCsCount: pr.maxCapacityReachedPVCsCount,
-			ErrorPVCsCount:              pr.errorPVCsCount,
-			Phase:                       pr.phase,
-			LastReconcileTime:           &now,
-			ObservedGeneration:          current.Generation,
+			Conditions:         conditions,
+			MatchedPVCsCount:   pr.matchedPVCsCount,
+			Phase:              pr.phase,
+			LastReconcileTime:  &now,
+			ObservedGeneration: current.Generation,
 		}
 
 		if err := r.Status().Patch(ctx, current, client.MergeFrom(base)); err != nil {
