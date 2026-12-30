@@ -110,7 +110,7 @@ func createTestPolicy(ctx context.Context, name, provisioner string) *autoresize
 var _ = Describe("Runner", func() {
 	Describe("Trigger", func() {
 		It("never blocks, even when called repeatedly", func() {
-			r := NewRunner(k8sClient, time.Hour, false, "test-namespace", events.NewFakeRecorder(10))
+			r := NewRunner(k8sClient, time.Hour, false, "test-namespace", events.NewFakeRecorder(10), nil)
 
 			done := make(chan struct{})
 			go func() {
@@ -128,7 +128,7 @@ var _ = Describe("Runner", func() {
 		})
 
 		It("coalesces multiple calls into a single pending signal", func() {
-			r := NewRunner(k8sClient, time.Hour, false, "test-namespace", events.NewFakeRecorder(10))
+			r := NewRunner(k8sClient, time.Hour, false, "test-namespace", events.NewFakeRecorder(10), nil)
 			Expect(r.trigger).To(BeEmpty())
 
 			r.Trigger()
@@ -156,7 +156,7 @@ var _ = Describe("fetchMetricsAndResolveOwnership", func() {
 	)
 
 	BeforeEach(func() {
-		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10))
+		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10), nil)
 	})
 
 	It("returns CapacityUnknown for all policies when provider is nil", func() {
@@ -448,7 +448,7 @@ var _ = Describe("processOwnedPVCs", func() {
 	var runner *Runner
 
 	BeforeEach(func() {
-		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10))
+		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10), nil)
 	})
 
 	It("does nothing when ownershipResults is empty", func() {
@@ -752,7 +752,7 @@ var _ = Describe("updatePolicyStatuses", func() {
 	var runner *Runner
 
 	BeforeEach(func() {
-		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10))
+		runner = NewRunner(k8sClient, time.Hour, false, "test-ns", events.NewFakeRecorder(10), nil)
 	})
 
 	It("updates policy status with counts, phase, and conditions", func() {

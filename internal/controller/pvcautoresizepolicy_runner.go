@@ -24,6 +24,7 @@ import (
 	"time"
 
 	autoresizev1alpha1 "github.com/csi-addons/pvc-autoresizer/api/v1alpha1"
+	"github.com/csi-addons/pvc-autoresizer/internal/exporter"
 	"github.com/csi-addons/pvc-autoresizer/internal/metrics"
 	"github.com/csi-addons/pvc-autoresizer/internal/utils"
 	quotav1 "github.com/openshift/api/quota/v1"
@@ -47,9 +48,10 @@ type Runner struct {
 	operatorNamespace       string
 	trigger                 chan struct{}
 	recorder                recorder.EventRecorder
+	exporter                *exporter.Exporter
 }
 
-func NewRunner(c client.Client, interval time.Duration, hasClusterResourceQuota bool, operatorNamespace string, rec recorder.EventRecorder) *Runner {
+func NewRunner(c client.Client, interval time.Duration, hasClusterResourceQuota bool, operatorNamespace string, rec recorder.EventRecorder, exp *exporter.Exporter) *Runner {
 	return &Runner{
 		Client:                  c,
 		interval:                interval,
@@ -57,6 +59,7 @@ func NewRunner(c client.Client, interval time.Duration, hasClusterResourceQuota 
 		operatorNamespace:       operatorNamespace,
 		trigger:                 make(chan struct{}, 1),
 		recorder:                rec,
+		exporter:                exp,
 	}
 }
 
@@ -124,6 +127,9 @@ func (r *Runner) runTick(ctx context.Context) {
 	}
 	if len(policyList.Items) == 0 {
 		logger.Info("No PVCAutoResizePolicies found, skipping tick")
+		if r.exporter != nil {
+			r.exporter.UnresizablePVCs.Reset()
+		}
 		return
 	}
 
@@ -162,6 +168,9 @@ func (r *Runner) runTick(ctx context.Context) {
 
 	// Process/Update/Resize PVCs.
 	r.processOwnedPVCs(ctx, cfg, metricsResult, policyResults, ownershipResults, policyList.Items)
+
+	// Emit per-policy unresizable PVC metrics.
+	r.emitMetrics(policyResults)
 
 	// Update policy statuses.
 	r.updatePolicyStatuses(ctx, policyList.Items, policyResults)
@@ -605,6 +614,25 @@ func (r *Runner) processPVC(
 
 	logger.Info("Resize initiated",
 		"oldSize", currentSizeQty.String(), "newSize", newSizeQty.String())
+}
+
+// emitMetrics sets per-policy gauge values from the current tick's results.
+func (r *Runner) emitMetrics(policyResults map[string]*policyResult) {
+	if r.exporter == nil {
+		return
+	}
+	r.exporter.UnresizablePVCs.Reset()
+	for policyName, pr := range policyResults {
+		if pr.maxCapacityReachedPVCsCount > 0 {
+			r.exporter.UnresizablePVCs.WithLabelValues(policyName, exporter.ReasonMaxCapacityReached).Set(float64(pr.maxCapacityReachedPVCsCount))
+		}
+		if pr.errorPVCsCount > 0 {
+			r.exporter.UnresizablePVCs.WithLabelValues(policyName, exporter.ReasonResizeFailed).Set(float64(pr.errorPVCsCount))
+		}
+		if pr.duplicatePVCsCount > 0 {
+			r.exporter.UnresizablePVCs.WithLabelValues(policyName, exporter.ReasonDuplicate).Set(float64(pr.duplicatePVCsCount))
+		}
+	}
 }
 
 // updatePolicyStatuses patches the status for each policy,
