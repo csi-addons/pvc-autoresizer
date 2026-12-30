@@ -140,14 +140,6 @@ type PVCAutoResizePolicyStatus struct {
 	// +optional
 	MatchedPVCsCount int32 `json:"matchedPVCsCount"`
 
-	// MaxCapacityReachedPVCsCount is the count of PVCs that have reached their maximum capacity limit.
-	// +optional
-	MaxCapacityReachedPVCsCount int32 `json:"maxCapacityReachedPVCsCount"`
-
-	// ErrorPVCsCount is the count of PVCs that encountered errors during resize.
-	// +optional
-	ErrorPVCsCount int32 `json:"errorPVCsCount"`
-
 	// Phase indicates the policy state (e.g. Ready, Suspended, Duplicate, Error).
 	// +optional
 	// +kubebuilder:validation:Enum=Ready;Suspended;Duplicate;Error

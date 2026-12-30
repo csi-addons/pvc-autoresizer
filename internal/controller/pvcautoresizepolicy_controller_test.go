@@ -69,7 +69,7 @@ var _ = Describe("PVCAutoResizePolicy Controller", func() {
 
 		It("should trigger the runner on reconcile", func() {
 			By("Reconciling the created resource")
-			resizer := NewRunner(k8sClient, 0, false, "test-namespace", events.NewFakeRecorder(10))
+			resizer := NewRunner(k8sClient, 0, false, "test-namespace", events.NewFakeRecorder(10), nil)
 			controllerReconciler := &PVCAutoResizePolicyReconciler{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),

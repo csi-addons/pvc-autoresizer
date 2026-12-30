@@ -64,6 +64,7 @@ spec:
           - --leader-elect
           - --health-probe-bind-address=:8081
           - --polling-interval=10m
+          - --metrics-cert-dir=/etc/metrics-certs/
         image: controller:latest
         name: manager
         env:
@@ -106,11 +107,18 @@ spec:
         - name: prometheus-token
           mountPath: /var/run/secrets/prometheus
           readOnly: true
+        - name: metrics-certs
+          mountPath: /etc/metrics-certs/
+          readOnly: true
       volumes:
       - name: prometheus-token
         secret:
           secretName: prometheus-reader-token
           defaultMode: 0400
+          optional: true
+      - name: metrics-certs
+        secret:
+          secretName: pvc-autoresizer-metrics-tls
           optional: true
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 10
